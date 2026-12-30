@@ -1,6 +1,11 @@
 """Zwillingsexperiment: Schnittzeitpunkt und Futterqualität mit und ohne Satellit (ohne Internet).
 
     python scripts/qualitaet_zwilling.py
+    python scripts/qualitaet_zwilling.py --schnitt huelle --wolken gehäuft --nur-hybrid --schnell
+
+    --schnitt hoch_tief|huelle   Schnitterkennung (Standard: satellite.SCHNITT_METHODE); huelle mit Gradtagen
+    --wolken zufällig|gehäuft    Wolkenmodell der Kunstreihe (gehäuft = Schlechtwetterphasen, Markov q = 0,75)
+    --nur-hybrid                 nur Modell, hybrid und mix rechnen (schneller)
 
 Wahrheit je Feld wie in scripts/relativ_zwilling.py: andere Parameter, eigenes Lokalwetter; der Landwirt mäht
 an den Regelterminen seines Feldwetters, verschoben um bis zu ±10 Tage. Daraus eine synthetische S2-Reihe. Zu drei Stichtagen (10. Mai, 25. Juni, 10. August) rechnen
@@ -45,6 +50,16 @@ VARIANTEN = {
     "hyb_nach": dict(regel_hypothesen=False),
     "hybrid": dict(),
 }
+if "--nur-hybrid" in sys.argv:
+    VARIANTEN = {"hybrid": dict()}
+
+
+def _arg(name, default):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+
+
+SCHNITT = _arg("--schnitt", SAT.SCHNITT_METHODE)
+PERSISTENZ = {"zufällig": 0.0, "gehäuft": 0.75}[_arg("--wolken", "zufällig")]
 
 
 def wahre_kurve(S, P, wf, stichtag):
@@ -70,8 +85,8 @@ for k in range(FELDER):
         tage = [int(t) + int(rng.integers(-10, 11)) for t in s_r.cut_day[0] if t >= 0]
         fc = np.array(sorted(tage))[None, :] if tage else None
         _, tr = E.run_ensemble(wf, Pw, A, manage=False, forced_cuts=fc, trace=True)
-        s2 = Z.synthetische_s2_reihe(tr["lai"][:, 0], y, rng)
-        cuts = SAT.detect_cuts(s2)
+        s2 = Z.synthetische_s2_reihe(tr["lai"][:, 0], y, rng, wolken_persistenz=PERSISTENZ)
+        cuts = SAT.detect_cuts(s2, wetter=df[df.index.year == y], methode=SCHNITT)
         tab = B.aus_s2(s2, list(cuts["datum"]) if len(cuts) else None)
         jd = R.JahrDaten(w, 365, B.jahr(tab, y), R.fenster_aus_schnitten(cuts, y))
         for name, t in STICHTAGE.items():
@@ -97,7 +112,8 @@ for k in range(FELDER):
                         r[f"{g}_wahr"] = tw.loc[t + H, f"{g}_q50"]
             rows.append(r)
 d = pd.DataFrame(rows)
-print(f"{FELDER} Felder × {len(JAHRE)} Jahre, mittlerer absoluter Fehler der Median-Vorhersage\n")
+print(f"{FELDER} Felder × {len(JAHRE)} Jahre, Schnitterkennung {SCHNITT}, Wolken {_arg('--wolken', 'zufällig')}, "
+      "mittlerer absoluter Fehler der Median-Vorhersage\n")
 print(f"{'Stichtag':9s} {'':8s} {'Heu netto in 14 T [dt]':>23s} {'NEL [MJ]':>9s} {'XP [g]':>7s} {'bester Tag [Tage]':>18s}")
 for name in STICHTAGE:
     x = d[d["stichtag"] == name]

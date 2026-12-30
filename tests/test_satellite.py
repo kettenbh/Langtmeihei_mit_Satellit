@@ -64,7 +64,7 @@ def test_cut_spread_over_several_images():
     nd = [0.80, 0.84, 0.84, 0.82, 0.78, 0.74, 0.72, 0.78, 0.83, 0.86]
     lai = [2.5, 3.0, 3.2, 2.8, 2.2, 1.8, 1.5, 2.0, 2.6, 3.1]
     cuts = SAT.detect_cuts(_s2(nd, step=3, lai=lai))
-    assert len(cuts) == 1 and cuts["kriterium"].iloc[0] == "LAI"
+    assert len(cuts) == 1 and cuts["kriterium"].iloc[0].endswith("LAI")
     assert cuts["frueh"].iloc[0] <= pd.Timestamp("2024-04-10") <= cuts["spaet"].iloc[0] + pd.Timedelta(days=6)
 
 

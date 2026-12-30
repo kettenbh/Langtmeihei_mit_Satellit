@@ -125,18 +125,27 @@ CI_REF_NIEDERHAM = (6.08, 0.45, -0.98)   # heu.ndre.referenz(Niederham 2017–20
 
 def synthetische_s2_reihe(lai: np.ndarray, jahr: int, rng: np.random.Generator, dunst: float = 0.05,
                           p_bewoelkt: float = 0.55, lai_rel: float = 0.25, ni_rel: np.ndarray | None = None,
-                          ndre_sigma: float = 0.10, ci_ref=CI_REF_NIEDERHAM, gamma: float = 1.0):
+                          ndre_sigma: float = 0.10, ci_ref=CI_REF_NIEDERHAM, gamma: float = 1.0,
+                          wolken_persistenz: float = 0.0):
     """S2-Cache-ähnliche Tabelle (wie satellite.load_cached) aus einer wahren LAI-Reihe: Überflug alle
     5 Tage, p_bewoelkt unbrauchbar, NDVI = 0,91 − 0,70·exp(−0,96·LAI) + N(0; 0,035) (angepasst an 406 klare
     Aufnahmen von Wiese Ost/West), LAI mit relativem Fehler lai_rel, Anteil `dunst` der klaren Aufnahmen
     als unerkannter Dunst (NDVI −0,15…−0,45, LAI ×0,5…0,9).
     NDRE über den Chlorophyll-Index: CIre = ref(LAI_beob)·ni_rel^gamma·exp(N(0; ndre_sigma)), ref wie heu.ndre
-    (Niederham), ni_rel = wahrer N-Status relativ zum Feldmittel je Tag (Standard 1)."""
+    (Niederham), ni_rel = wahrer N-Status relativ zum Feldmittel je Tag (Standard 1).
+    wolken_persistenz q > 0: Bewölkung als Markov-Kette (P(bewölkt | vorher bewölkt) = q, Anteil bewölkt
+    weiter p_bewoelkt). So entstehen Schlechtwetterphasen von mehreren Wochen wie in echten Reihen."""
     import datetime as dt
     import pandas as pd
     rows = []
+    p_kb = p_bewoelkt * (1 - wolken_persistenz) / (1 - p_bewoelkt) if wolken_persistenz else p_bewoelkt
+    bewoelkt = False
     for d in range(int(rng.integers(0, 5)), 365, 5):
-        if rng.random() < p_bewoelkt:
+        if wolken_persistenz:
+            bewoelkt = rng.random() < (wolken_persistenz if bewoelkt else p_kb)
+            if bewoelkt:
+                continue
+        elif rng.random() < p_bewoelkt:
             continue
         nd = 0.91 - 0.70 * np.exp(-0.96 * lai[d]) + rng.normal(0, 0.035)
         lo = max(0.0, lai[d] * (1 + rng.normal(0, lai_rel)))

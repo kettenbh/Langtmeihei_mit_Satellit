@@ -488,10 +488,51 @@ def nutzung_je_jahr(s2: pd.DataFrame, max_ndvi_offen: float = 0.3, min_offen: in
 
 
 SCHNITT_SPALTEN = ["datum", "frueh", "spaet", "ndvi_vor", "ndvi_nach", "lai_vor", "lai_nach",
-                   "unsicherheit_tage", "s1_bestaetigt", "kriterium", "nutzung"]
+                   "unsicherheit_tage", "s1_bestaetigt", "kriterium", "nutzung",
+                   "residuum_ndvi", "residuum_lai", "gdd", "s1_delta_vh", "art"]
+SCHNITT_METHODE = "hoch_tief"   # oder "huelle" (obere Hüllkurve, heu/schnitt.py); Begründung in docs/PLAN_schnitterkennung.md
 
 
-def detect_cuts(s2: pd.DataFrame, s1: pd.DataFrame | None = None, min_before: float = 0.6,
+def _leere_schnitte() -> pd.DataFrame:
+    return pd.DataFrame({c: pd.Series(dtype="datetime64[ns]" if c in ("datum", "frueh", "spaet") else
+                                      ("object" if c in ("kriterium", "nutzung", "s1_bestaetigt", "art") else "float"))
+                         for c in SCHNITT_SPALTEN})
+
+
+def detect_cuts(s2: pd.DataFrame, s1: pd.DataFrame | None = None, wetter: pd.DataFrame | None = None,
+                methode: str | None = None, cfg=None, nur_gruenland: bool = True, mit_hypothesen: bool = False,
+                **kw) -> pd.DataFrame:
+    """Schnitte aus der Sentinel-2-Reihe (Tabelle mit SCHNITT_SPALTEN, eine Zeile je Schnitt).
+
+    methode "huelle": obere Hüllkurve + Gradtage, siehe heu/schnitt.py. `wetter` (Tageswetter mit
+    tmax/tmin bzw. tmean, rain) schaltet die Gradtag-Regel ein; ohne Wetter gilt: ab April, ≥ 25 Tage Abstand.
+    methode "hoch_tief" (Standard, SCHNITT_METHODE): bisherige Erkennung über Hoch-Tief-Paare (Parameter über **kw).
+    Spalte "art": "erkannt", "unsicher" (Fenster > 40 Tage) oder "hypothese" (nur S1, nur mit mit_hypothesen).
+    """
+    methode = methode or SCHNITT_METHODE
+    if methode == "hoch_tief":
+        return detect_cuts_hoch_tief(s2, s1, nur_gruenland=nur_gruenland, **kw)
+    from . import schnitt as SCH
+    if s2 is None or s2.empty or "ndvi" not in s2 or "clear" not in s2:
+        return _leere_schnitte()
+    cfg = cfg or SCH.KONFIG
+    if mit_hypothesen and not cfg.s1_hypothesen:
+        from dataclasses import replace
+        cfg = replace(cfg, s1_hypothesen=True)
+    nutzung = nutzung_je_jahr(s2)
+    jahre = {y for y in set(s2.index.year) if not nur_gruenland or nutzung.get(int(y), NUTZUNG_GRUENLAND) == NUTZUNG_GRUENLAND}
+    rows = SCH.erkenne(s2, s1, wetter, jahre, MIN_CLEAR, cfg)
+    if not rows:
+        return _leere_schnitte()
+    df = pd.DataFrame(rows)
+    df["nutzung"] = [nutzung.get(int(d.year), NUTZUNG_GRUENLAND) for d in df["datum"]]
+    for c in SCHNITT_SPALTEN:
+        if c not in df:
+            df[c] = np.nan
+    return df.sort_values("datum")[SCHNITT_SPALTEN].reset_index(drop=True)
+
+
+def detect_cuts_hoch_tief(s2: pd.DataFrame, s1: pd.DataFrame | None = None, min_before: float = 0.6,
                 ndvi_drop: float = 0.12, ndvi_drop_stark: float = 0.2, lai_min_vor: float = 1.5,
                 lai_drop_rel: float = 0.35, lai_max_nach: float = 3.0, lai_ndvi_drop: float = 0.04,
                 fenster_tage: int = 40, max_gap_days: int = 40, min_sep_days: int = 25,
@@ -523,9 +564,7 @@ def detect_cuts(s2: pd.DataFrame, s1: pd.DataFrame | None = None, min_before: fl
     In Jahren, die nutzung_je_jahr als Acker/Umbruch einstuft, ist ein NDVI-Abfall meist Ernte,
     Abreife oder Umbruch; diese Jahre werden mit nur_gruenland=True übersprungen.
     """
-    leer = pd.DataFrame({c: pd.Series(dtype="datetime64[ns]" if c in ("datum", "frueh", "spaet") else
-                                      ("object" if c in ("kriterium", "nutzung", "s1_bestaetigt") else "float"))
-                         for c in SCHNITT_SPALTEN})
+    leer = _leere_schnitte()
     if s2 is None or s2.empty or "ndvi" not in s2:
         return leer
     nutzung = nutzung_je_jahr(s2)
@@ -589,7 +628,8 @@ def detect_cuts(s2: pd.DataFrame, s1: pd.DataFrame | None = None, min_before: fl
                          "lai_vor": round(float(la[h]), 2) if lai_ok else np.nan,
                          "lai_nach": round(float(la[i]), 2) if lai_ok else np.nan,
                          "unsicherheit_tage": gap / 2, "s1_bestaetigt": conf, "kriterium": krit, "nutzung": nu,
-                         "_staerke": rel if np.isfinite(rel) else d_ndvi})
+                         "residuum_ndvi": np.nan, "residuum_lai": np.nan, "gdd": np.nan, "s1_delta_vh": np.nan,
+                         "art": "erkannt", "_staerke": rel if np.isfinite(rel) else d_ndvi})
     df = pd.DataFrame(rows)
     if df.empty:
         return leer     # keine Schnitte erkannt: leere Tabelle mit allen Spalten
